@@ -1,5 +1,6 @@
 import createProgram from '../utils/createProgram';
 import createShader from '../utils/createShader';
+import { validateUniformMappings } from '../utils/effectValidation';
 
 import type { PostProcessEffect, EffectUniforms } from '../types/postProcess';
 
@@ -52,11 +53,27 @@ export class PostProcessManager {
 		// Clear previous effect if any
 		this.clearEffect();
 
+		// Validate uniform buffer mappings BEFORE shader compilation to avoid GPU leaks
+		validateUniformMappings(effect.uniforms, this.sharedBuffer);
+
 		// Compile shaders
-		this.program = createProgram(this.gl, [
-			createShader(this.gl, effect.fragmentShader, this.gl.FRAGMENT_SHADER),
-			createShader(this.gl, effect.vertexShader, this.gl.VERTEX_SHADER),
-		]);
+		let vertexShader: WebGLShader | null = null;
+		let fragmentShader: WebGLShader | null = null;
+
+		try {
+			vertexShader = createShader(this.gl, effect.vertexShader, this.gl.VERTEX_SHADER);
+			fragmentShader = createShader(this.gl, effect.fragmentShader, this.gl.FRAGMENT_SHADER);
+			this.program = createProgram(this.gl, [fragmentShader, vertexShader]);
+
+			// Delete shaders after successful linking to avoid GPU resource leaks
+			this.gl.deleteShader(vertexShader);
+			this.gl.deleteShader(fragmentShader);
+		} catch (error) {
+			// Clean up any shaders that were successfully created before the error
+			if (vertexShader) this.gl.deleteShader(vertexShader);
+			if (fragmentShader) this.gl.deleteShader(fragmentShader);
+			throw error;
+		}
 
 		// Get standard uniform locations
 		this.timeLocation = this.gl.getUniformLocation(this.program, 'u_time');
@@ -220,10 +237,23 @@ void main() {
 `;
 
 		// Compile fallback shaders
-		this.fallbackProgram = createProgram(this.gl, [
-			createShader(this.gl, fallbackFragmentShader, this.gl.FRAGMENT_SHADER),
-			createShader(this.gl, fallbackVertexShader, this.gl.VERTEX_SHADER),
-		]);
+		let vertexShader: WebGLShader | null = null;
+		let fragmentShader: WebGLShader | null = null;
+
+		try {
+			vertexShader = createShader(this.gl, fallbackVertexShader, this.gl.VERTEX_SHADER);
+			fragmentShader = createShader(this.gl, fallbackFragmentShader, this.gl.FRAGMENT_SHADER);
+			this.fallbackProgram = createProgram(this.gl, [fragmentShader, vertexShader]);
+
+			// Delete shaders after successful linking to avoid GPU resource leaks
+			this.gl.deleteShader(vertexShader);
+			this.gl.deleteShader(fragmentShader);
+		} catch (error) {
+			// Clean up any shaders that were successfully created before the error
+			if (vertexShader) this.gl.deleteShader(vertexShader);
+			if (fragmentShader) this.gl.deleteShader(fragmentShader);
+			throw error;
+		}
 
 		// Get texture uniform location
 		this.fallbackTextureLocation = this.gl.getUniformLocation(this.fallbackProgram, 'u_renderTexture');
